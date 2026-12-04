@@ -422,6 +422,7 @@
   finally{controls.forEach(control=>control.disabled=false);updateDDTSelection();}
  };
  $('saveOrderSite').onclick=async()=>{const button=$('saveOrderSite');button.disabled=true;try{await addOrderSite($('newOrderSite').value,$('newOrderCDC').value,$('newOrderAddress').value);await load();for(const id of ['newOrderSite','newOrderCDC','newOrderAddress'])$(id).value='';toast('Sede salvata per le prossime importazioni.');}catch(error){toast(error.message);}finally{button.disabled=false;}};
+ window.addEventListener('order-uploaded',async event=>{await load();openOrder(event.detail.id);});
  $('refreshOrders').onclick=()=>refresh();
  for(const id of ['orderSearch','orderFilter','orderSupplier','orderCDC'])$(id).addEventListener(id==='orderSearch'?'input':'change',renderOrders);
  $('ordersFolder').onclick=()=>{const id=OrdersState.config['Cartella ordini'];if(id&&/^[\w-]{10,}$/.test(id))window.open('https://drive.google.com/drive/folders/'+id,'_blank','noopener');else toast('Accedi con Google e aggiorna gli ordini.');};
