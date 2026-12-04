@@ -61,13 +61,35 @@ async function saveOrderDetails(o,changes){
  return next;
  });
 }
-async function linkDDTToOrder(ddt,order){
+async function linkDDTToOrder(ddt,order){return linkDDTsToOrder([ddt],order,true);}
+// All selected DDT links are committed in one atomic Sheets request.
+async function linkDDTsToOrder(documents,order,allowReassign=false){
  return withOrdersLock(async()=>{
- await checkSnapshot(ddt);await checkOrderSnapshot(order);
- const rows=await ordersRead('CollegamentiOrdini','A1:C'+(OrdersState.bounds?.CollegamentiOrdini||1000)),key=OrdersCore.ddtKey(ddt),existing=rows.map((r,i)=>({r,i})).filter(x=>x.i>0&&x.r[0]===key);
- if(existing.length>1)throw Error('Collegamenti duplicati: verifica il foglio.');
- const values=[[key,order.id,new Date().toISOString()]];
- if(existing.length)await ordersWrite('CollegamentiOrdini','A'+(existing[0].i+1)+':C'+(existing[0].i+1),values);else await ordersAppend('CollegamentiOrdini',values);
+ if(!documents.length)throw Error('Seleziona almeno un DDT.');
+ const unique=[...new Map(documents.map(ddt=>[OrdersCore.ddtKey(ddt),ddt])).values()];
+ await checkOrderSnapshot(order);
+ for(const ddt of unique)await checkSnapshot(ddt);
+ const rows=await ordersRead('CollegamentiOrdini','A1:C'+(OrdersState.bounds?.CollegamentiOrdini||1000));
+ const metadata=await googleRequest(sheetURL+DDTConfig.sheetId+'?fields=sheets(properties(sheetId,title))');
+ const sheetId=metadata.sheets.find(s=>s.properties.title==='CollegamentiOrdini')?.properties.sheetId;
+ if(sheetId===undefined)throw Error('Scheda CollegamentiOrdini non disponibile.');
+ const requests=[],added=[],stamp=new Date().toISOString();
+ for(const ddt of unique){
+  const key=OrdersCore.ddtKey(ddt),existing=rows.map((r,i)=>({r,i})).filter(x=>x.i>0&&x.r[0]===key);
+  if(existing.length>1)throw Error('Collegamenti duplicati: verifica il foglio.');
+  // Never move a DDT already assigned to another order.
+  const current=OrdersCore.match(ddt,OrdersState.orders,OrdersState.links).order;
+  if(!allowReassign&&current&&current.id!==order.id)throw Error('Il DDT '+ddt.ddt+' è già collegato all’ordine '+current.number+'.');
+  const row={values:[key,order.id,stamp].map(value=>({userEnteredValue:{stringValue:value}}))};
+  if(existing.length){
+   if(existing[0].r[1]===order.id)continue;
+   if(!allowReassign)throw Error('Il collegamento del DDT è cambiato. Aggiorna prima di salvare.');
+   requests.push({updateCells:{range:{sheetId,startRowIndex:existing[0].i,endRowIndex:existing[0].i+1,startColumnIndex:0,endColumnIndex:3},rows:[row],fields:'userEnteredValue'}});
+  }else added.push(row);
+ }
+ if(added.length)requests.push({appendCells:{sheetId,rows:added,fields:'userEnteredValue'}});
+ if(!requests.length)return;
+ await googleRequest(sheetURL+DDTConfig.sheetId+':batchUpdate',jsonOptions('POST',{requests}));
  });
 }
 async function addOrderSite(site,cdc,pattern){return withOrdersLock(async()=>{if(!site.trim()||!/^N\d{3}$/.test(cdc.trim())||pattern.trim().length<4)throw Error('Inserisci sede, CDC e almeno 4 caratteri dell’indirizzo.');await ordersAppend('SediOrdini',[[site.trim(),cdc.trim(),pattern.trim()]]);});}

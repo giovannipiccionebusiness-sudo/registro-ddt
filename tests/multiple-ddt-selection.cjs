@@ -1,0 +1,12 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync('index.html','utf8'),source=fs.readFileSync('orders-v12.js','utf8');
+for(const id of ['orderDDTSelect','orderDDTSearch','orderDDTSelection','linkOrderDDT','orderRelatedTitle'])assert(html.includes('id="'+id+'"'));
+const elements=Object.fromEntries(['orderDDTSelect','orderDDTSearch','orderDDTSelection','linkOrderDDT'].map(id=>[id,{value:'',innerHTML:''}]));
+const ctx={console,$:id=>elements[id],hasSession:()=>true,live:true,E:s=>String(s||''),OrdersState:{orders:[{id:'one',number:'A2026123456',company:'Clintex',cdc:'N153'},{id:'other',number:'A2026654321',company:'Clintex',cdc:'N153'}],links:[]},data:[{row:2,ddt:'101',company:'Clintex',cdc:'N153',order:'A2026123456'},{row:3,ddt:'102',company:'Clintex',cdc:'N153'},{row:4,ddt:'103',company:'Clintex',cdc:'N153'},{row:5,ddt:'104',company:'Clintex',cdc:'N153',order:'A2026654321'}]};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('orders-core-v12.js','utf8')+';const C=OrdersCore,selectedOrder=OrdersState.orders[0];',ctx);
+vm.runInContext(source.slice(source.indexOf(' const selectedDDTs=new Set();'),source.indexOf(" $('linkOrderDDT').onclick=async()=>")),ctx);
+ctx.renderDDTChoices();assert(!elements.orderDDTSelect.innerHTML.includes('DDT 101'));assert(!elements.orderDDTSelect.innerHTML.includes('DDT 104'));assert(elements.orderDDTSelect.innerHTML.includes('DDT 102'));assert.equal(elements.linkOrderDDT.disabled,true);
+const change=(row,checked)=>elements.orderDDTSelect.onchange({target:{closest:()=>({value:String(row),checked})}});
+change(3,true);elements.orderDDTSearch.value='103';elements.orderDDTSearch.oninput();assert(!elements.orderDDTSelect.innerHTML.includes('DDT 102'));change(4,true);assert.equal(elements.orderDDTSelection.textContent,'2 DDT selezionati');
+elements.orderDDTSearch.value='';elements.orderDDTSearch.oninput();assert.equal((elements.orderDDTSelect.innerHTML.match(/checked/g)||[]).length,2);change(3,false);change(4,false);assert.equal(elements.linkOrderDDT.disabled,true);
+console.log('PASS DDT selector: multiple selection, search preserves selection, excludes linked documents, disabled empty action.');

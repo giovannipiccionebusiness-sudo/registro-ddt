@@ -1,0 +1,27 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const ctx={console,navigator:{},DDTConfig:{sheetId:'sheet'},sheetURL:'sheets/',jsonOptions:(method,body)=>({method,body}),checkSnapshot:async()=>{}};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('orders-core-v12.js','utf8')+'\n'+fs.readFileSync('orders-api-v12.js','utf8'),ctx);
+vm.runInContext(`globalThis.state=OrdersState;checkOrderSnapshot=async()=>{};`,ctx);
+const order={id:'order1',number:'A2026123456',company:'Clintex',cdc:'N153'};
+const doc=n=>({name:'file'+n,ddt:String(n),company:'Clintex',cdc:'N153',date:'04/12/2026'});
+let rows=[['Chiave','ID ordine','Aggiornato']],writes=[];
+ctx.ordersRead=async()=>rows;
+ctx.googleRequest=async(url,options)=>{if(options){writes.push(options.body);return {};}return {sheets:[{properties:{sheetId:0,title:'CollegamentiOrdini'}}]};};
+ctx.state.orders=[order,{id:'other',number:'A2026654321'}];
+(async()=>{
+ const oldKey=ctx.OrdersCore.ddtKey(doc(1));rows.push([oldKey,order.id,'old']);ctx.state.links=[{key:oldKey,orderId:order.id}];
+ await ctx.linkDDTsToOrder([doc(2),doc(3),doc(2)],order);
+ assert.equal(writes.length,1);const request=writes[0].requests[0].appendCells;
+ assert.equal(request.sheetId,0);assert.equal(request.rows.length,2);
+ assert.equal(rows[1][2],'old');assert(request.rows.every(r=>r.values[1].userEnteredValue.stringValue===order.id));
+ writes=[];await ctx.linkDDTsToOrder([doc(1)],order);assert.equal(writes.length,0);
+ const key=ctx.OrdersCore.ddtKey(doc(4));rows.push([key,'other','old']);
+ await assert.rejects(ctx.linkDDTsToOrder([doc(2),doc(4)],order),/cambiato/);assert.equal(writes.length,0);
+ await ctx.linkDDTToOrder(doc(4),order);assert.equal(writes[0].requests[0].updateCells.range.startRowIndex,2);
+ writes=[];rows.push([key,'other','duplicate']);await assert.rejects(ctx.linkDDTsToOrder([doc(4)],order),/duplicati/);assert.equal(writes.length,0);
+ rows=[rows[0]];ctx.checkSnapshot=async()=>{throw Error('DDT modificato');};await assert.rejects(ctx.linkDDTsToOrder([doc(5)],order),/modificato/);assert.equal(writes.length,0);assert.equal(ctx.state.busy,false);
+ const automatic=[2,3].map(n=>({...doc(n),order:order.number}));assert(automatic.every(d=>ctx.OrdersCore.match(d,[order],[]).order.id===order.id));
+ assert.equal(ctx.OrdersCore.status(order,automatic,'2026-12-04'),'Consegnato');assert.equal(ctx.OrdersCore.status({...order,manual:'PARZIALE'},automatic,'2026-12-04'),'Parzialmente ricevuto');
+ console.log('PASS multiple DDT: atomic batch, deduplication, preserved links, conflicts, single relink, snapshots, automatic matching and partial delivery.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

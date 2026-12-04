@@ -372,7 +372,8 @@
  $('orderFields').innerHTML=labels.map(([key,label])=>'<label>'+label+'<input data-order-field="'+key+'" value="'+E(o[key])+'"></label>').join('')+'<label>Stato consegna<select data-order-field="manual">'+[['APERTO','Automatico — DDT collegati e fine mese'],['DDT_FINE_MESE','DDT da richiedere — fine mese'],['DDT_DA_RICHIEDERE','Merce ricevuta, DDT da richiedere'],['PARZIALE','Parzialmente ricevuto'],['COMPLETATO','Merce ricevuta — registrazione precedente'],['ANNULLATO','Annullato']].map(([v,l])=>'<option value="'+v+'" '+(o.manual===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label>Note<textarea data-order-field="notes">'+E(o.notes)+'</textarea></label>';
  $('orderWarnings').textContent=o.warnings||'Nessuna anomalia di lettura segnalata.';$('orderVerified').checked=false;
  $('orderRelated').innerHTML=related(o).map(r=>'<button class="btn" data-related-ddt="'+r.row+'">DDT '+E(r.ddt)+' · '+E(r.company)+' · '+E(r.date)+' · '+E(r.status)+'</button>').join('')||'<p>Nessun DDT collegato: verifica se la merce deve ancora arrivare oppure richiedi il DDT al fornitore.</p>';
- $('orderDDTSelect').innerHTML='<option value="">Scegli un DDT dal registro…</option>'+data.map(r=>'<option value="'+r.row+'">'+E(r.company)+' · '+E(r.ddt)+' · '+E(r.date)+' · '+E(r.cdc)+' · riga '+r.row+'</option>').join('');
+ $('orderRelatedTitle').textContent='DDT collegati ('+related(o).length+')';
+ selectedDDTs.clear();$('orderDDTSearch').value='';renderDDTChoices();
  const reminder=$('orderDdtReminder'),push=$('orderDdtPush');
  const canRemind=o.fileId&&o.site&&C.orderRef(o.number)?.full&&!o.warnings&&o.manual!=='ANNULLATO'&&!related(o).length;
  reminder.hidden=!canRemind;
@@ -394,9 +395,32 @@
  const order=selectedOrder;
  DDTPDFViewer.open({load:()=>downloadDrive(order.fileId),filename:'Ordine-'+(order.number||'documento')+'.pdf',title:'Ordine '+(order.number||'')});
 };
- $('linkOrderDDT').onclick=async()=>{const r=data.find(x=>x.row===Number($('orderDDTSelect').value));if(!r||!selectedOrder)return toast('Seleziona il DDT da collegare.');
- if(!window.confirm('Collegare il DDT '+r.ddt+' ('+r.company+') all’ordine '+selectedOrder.number+'? L’eventuale collegamento precedente verrà sostituito.'))return;
- $('linkOrderDDT').disabled=true;try{await linkDDTToOrder(r,selectedOrder);const id=selectedOrder.id;await load();openOrder(id);toast('DDT collegato all’ordine.');}catch(error){toast(error.message);}finally{$('linkOrderDDT').disabled=false;}};
+ const selectedDDTs=new Set();
+ function renderDDTChoices(){
+  const query=C.norm($('orderDDTSearch').value),box=$('orderDDTSelect');
+  const available=data.filter(r=>!C.match(r,OrdersState.orders,OrdersState.links).order);
+  const sameSupplier=r=>C.company(r.company)===C.company(selectedOrder.company)&&C.norm(r.cdc)===C.norm(selectedOrder.cdc);
+  const found=available.filter(r=>!query||C.norm([r.ddt,r.company,r.date,r.cdc,r.order].join(' ')).includes(query))
+   .sort((a,b)=>Number(sameSupplier(b))-Number(sameSupplier(a)));
+  box.innerHTML=found.map(r=>'<label class="order-ddt-choice"><input type="checkbox" value="'+r.row+'" '+(selectedDDTs.has(r.row)?'checked':'')+'><span><b>DDT '+E(r.ddt||'Numero da verificare')+'</b><br>'+E([r.company,r.date,r.cdc].filter(Boolean).join(' · '))+'</span></label>').join('')||'<p>Nessun DDT disponibile. Sono mostrati solo i documenti non ancora collegati a un ordine.</p>';
+  updateDDTSelection();
+ }
+ function updateDDTSelection(){
+  $('orderDDTSelection').textContent=selectedDDTs.size+' DDT selezionati';
+  $('linkOrderDDT').disabled=!selectedDDTs.size||!hasSession()||!live;
+ }
+ $('orderDDTSearch').oninput=renderDDTChoices;
+ $('orderDDTSelect').onchange=e=>{const input=e.target.closest('input[type="checkbox"]');if(!input)return;const row=Number(input.value);if(input.checked)selectedDDTs.add(row);else selectedDDTs.delete(row);updateDDTSelection();};
+ $('linkOrderDDT').onclick=async()=>{
+  const documents=data.filter(r=>selectedDDTs.has(r.row)),order=selectedOrder;
+  if(!documents.length||!order)return toast('Seleziona almeno un DDT da associare.');
+  if(!window.confirm('Associare '+documents.length+' DDT all’ordine '+order.number+'? I DDT già collegati saranno conservati.'))return;
+  const controls=[$('orderDDTSearch'),...$('orderDDTSelect').querySelectorAll('input'),$('linkOrderDDT'),$('closeOrder')];
+  controls.forEach(control=>control.disabled=true);
+  try{await linkDDTsToOrder(documents,order);await load();openOrder(order.id);toast(documents.length+' DDT associati all’ordine.');}
+  catch(error){toast(error.message);}
+  finally{controls.forEach(control=>control.disabled=false);updateDDTSelection();}
+ };
  $('saveOrderSite').onclick=async()=>{const button=$('saveOrderSite');button.disabled=true;try{await addOrderSite($('newOrderSite').value,$('newOrderCDC').value,$('newOrderAddress').value);await load();for(const id of ['newOrderSite','newOrderCDC','newOrderAddress'])$(id).value='';toast('Sede salvata per le prossime importazioni.');}catch(error){toast(error.message);}finally{button.disabled=false;}};
  $('refreshOrders').onclick=()=>refresh();
  for(const id of ['orderSearch','orderFilter','orderSupplier','orderCDC'])$(id).addEventListener(id==='orderSearch'?'input':'change',renderOrders);
