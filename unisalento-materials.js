@@ -5,7 +5,7 @@ var N157MaterialParser=(()=>{
  function parse(text,isOrder,record){
   const lines=String(text).split(/\r?\n/).map(s=>s.trim()).filter(Boolean),rows=[];
   const n='(?:\\d{1,3}(?:\\.\\d{3})+,\\d{1,6}|\\d{1,9}(?:[.,]\\d{1,6})?)';
-  const re=new RegExp(isOrder?'^\\d+\\s+(M\\d{7})\\s+(CT|CF|CONF|PZ|NR|LT|L)\\s+('+n+')$':'^(M\\d{7})\\s+(.+?)\\s+(CT|CF|CONF|PZ|NR|LT|L)\\s+('+n+')(?:\\s+('+n+'))?$','i');
+  const re=new RegExp(isOrder?'^\\d+\\s+(M\\d{7})\\s+(?:.+?\\s+)?(CT|CF|CONF|PZ|NR|LT|L)\\s+('+n+')$':'^(M\\d{7})\\s+(.+?)\\s+(CT|CF|CONF|PZ|NR|LT|L)\\s+('+n+')(?:\\s+('+n+'))?$','i');
   let recognized=0,ambiguous=false;const found=new Set();
   for(const line of lines){const m=line.match(re);if(m){recognized++;const c=m[1].toUpperCase();if(codes.has(c)){if(found.has(c))ambiguous=true;found.add(c);rows.push({code:c,unit:(isOrder?m[2]:m[3]).toUpperCase(),qty:isOrder?m[3]:m[4]});}}
    else if([...codes].some(c=>new RegExp('\\b'+c+'\\b').test(line)))ambiguous=true;
@@ -26,8 +26,11 @@ if(typeof document!=='undefined')(()=>{
   if(!file.id)throw Error('Documento originale assente.');const bytes=await downloadDrive(file.id);let text='';
   if(file.mimeType==='application/pdf')text=await DDTPDFViewer.extractText(bytes.slice(0));
   // Image-only documents need the existing Google OCR flow, never a guessed quantity.
-  if(!text.trim())text=await ocrDDT(new Blob([bytes],{type:file.mimeType}));
-  return N157MaterialParser.parse(text,isOrder,record);
+  let parsed=N157MaterialParser.parse(text,isOrder,record);
+  if(!parsed.complete){
+   try{const scanned=await ocrDDT(new Blob([bytes],{type:file.mimeType}));const alternative=N157MaterialParser.parse(scanned,isOrder,record);if(alternative.complete||(!parsed.rows.length&&alternative.rows.length))parsed=alternative;}catch{}
+  }
+  return parsed;
  }
  async function sync(force=false){
   if(busy){again=true;return;}if(!hasSession()||!OrdersState.loaded)return;
