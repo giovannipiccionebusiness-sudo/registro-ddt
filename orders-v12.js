@@ -8,7 +8,15 @@
  const eligibleForRequest=o=>Boolean(o.number&&o.company)&&o.manual!=='ANNULLATO'&&!related(o).length;
 
  const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Rome'}).format(new Date());
- const related=o=>data.filter(r=>C.match(r,OrdersState.orders,OrdersState.links).order?.id===o.id);
+ let relationCache=null;
+ function related(o){
+  if(!relationCache||relationCache.documents!==data||relationCache.orders!==OrdersState.orders||relationCache.links!==OrdersState.links){
+   const byOrder=new Map();
+   for(const document of data){const order=C.match(document,OrdersState.orders,OrdersState.links).order;if(order){if(!byOrder.has(order.id))byOrder.set(order.id,[]);byOrder.get(order.id).push(document);}}
+   relationCache={documents:data,orders:OrdersState.orders,links:OrdersState.links,byOrder};
+  }
+  return relationCache.byOrder.get(o.id)||[];
+ }
  const state=o=>C.status(o,related(o),today());
  const needsRequest=o=>state(o).endsWith('DDT da richiedere');
  const options=(values,first)=>'<option value="">'+E(first)+'</option>'+[...new Set(values.filter(Boolean))].sort().map(v=>'<option>'+E(v)+'</option>').join('');
@@ -193,6 +201,7 @@
  $('overviewHint').textContent=OrdersState.error||(!ready?'Accedi con Google e aggiorna per visualizzare gli ordini.':'Un DDT collegato documenta la consegna. Senza DDT, verifica la merce o richiedi il documento.');
  }
  function renderOrders(){
+ relationCache=null;
  renderOverview();renderSiteHistory();renderMonthlySummary();
  document.querySelectorAll('.order-quick-filters [data-order-quick]').forEach(b=>{const active=b.dataset.orderQuick===$('orderFilter').value;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
  const q=$('orderSearch').value.toLocaleLowerCase('it'),mode=$('orderFilter').value,supplier=$('orderSupplier').value,cdc=$('orderCDC').value;
@@ -297,9 +306,9 @@
  try{await fetchOrders();syncFilters();}catch(error){OrdersState.error=error.message;}renderOrders();if(selected&&!$('overlay').classList.contains('hidden'))renderDDTOrderInfo(selected);}
  window.orderFormDirty=()=>dialog.open&&selectedOrder&&[...dialog.querySelectorAll('[data-order-field]')].some(el=>String(el.value).trim()!==String(selectedOrder[el.dataset.orderField]||''));
  window.addEventListener('beforeunload',event=>{if(OrdersState.busy){event.preventDefault();event.returnValue='';}});
- const baseNav=nav;nav=function(mode){visible=mode==='orders';baseNav(visible?'all':mode);section.hidden=!visible;
+ const baseNav=nav;nav=function(mode){let loading=null;visible=mode==='orders';baseNav(visible?'help':mode);section.hidden=!visible;
  if(!visible){history.hidden=true;historyButton.setAttribute('aria-expanded','false');monthSummary.hidden=true;summaryButton.setAttribute('aria-expanded','false');}
- if(visible){$('registry').classList.add('hidden');$('help').classList.add('hidden');document.querySelector('.head h1').textContent='Ordini e consegne';highlight();renderOrders();if(!OrdersState.loaded)load();if(window.matchMedia('(max-width:720px)').matches)requestAnimationFrame(()=>section.scrollIntoView({block:'start'}));}
+ if(visible){$('registry').classList.add('hidden');$('help').classList.add('hidden');document.querySelector('.head h1').textContent='Ordini e consegne';highlight();renderOrders();if(!OrdersState.loaded)loading=load();if(window.matchMedia('(max-width:720px)').matches)requestAnimationFrame(()=>section.scrollIntoView({block:'start'}));}
  else document.querySelector('.head h1').textContent='Registro documenti';
  $('ddtStats').hidden=visible||mode==='help';
  $('orderOverview').hidden=mode!=='all';
@@ -309,9 +318,10 @@
  document.body.dataset.view=mode;
  document.querySelectorAll('[data-nav]').forEach(b=>{if(b.classList.contains('active'))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
  for(const id of ['scanFolder','protocolAll','uploadDDT','import'])$(id).hidden=visible;
+ return loading;
  };
  const baseApply=apply;apply=function(rows){baseApply(rows);renderOrders();if(visible)highlight();};
- const baseRefresh=refresh;refresh=async()=>{await baseRefresh();await load();};$('refresh').onclick=refresh;
+ const baseRefresh=refresh;refresh=async()=>{await Promise.all([baseRefresh(),load()]);};$('refresh').onclick=refresh;
  const baseEditor=renderDetailEditor;
  renderDetailEditor=function(r){baseEditor(r);renderDDTOrderInfo(r);};
  function renderDDTOrderInfo(r){
@@ -429,6 +439,7 @@
  $('overviewOrders').onclick=()=>{ $('orderFilter').value='';nav('orders'); };
  document.addEventListener('click',e=>{const b=e.target.closest('[data-order-quick]');if(!b)return;$('orderFilter').value=b.dataset.orderQuick;nav('orders');});
  for(const [id,mode] of [['total','all'],['pending','pending'],['done','done'],['issues','issues']]){const card=$(id).closest('.stat');card.tabIndex=0;card.setAttribute('role','button');card.setAttribute('aria-label','Mostra '+card.querySelector('small').textContent);card.onclick=()=>nav(mode);card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();nav(mode);}};}
+ document.querySelectorAll('[data-nav]').forEach(button=>{button.onclick=()=>DDTProgress.transition(button.textContent.trim(),()=>nav(button.dataset.nav)).catch(error=>toast(error.message));});
  renderOverview();renderRequestSelection();renderMailBook();
  if(hasSession())load();
 })();

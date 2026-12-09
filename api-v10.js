@@ -53,7 +53,51 @@ async function saveUploadedDDT(file){
  return navigator.locks?navigator.locks.request('ddt-write-'+DDTConfig.sheetId,{ifAvailable:true},lock=>{if(!lock)throw Error('Un’altra operazione è in corso.');return work();}):work();
 }
 async function stampBytes(bytes,mime,text){if(!window.PDFLib)throw Error('Libreria PDF non caricata. Riprova dopo aver aggiornato la pagina.');const P=PDFLib;let pdf,page;if(mime==='application/pdf'){pdf=await P.PDFDocument.load(bytes);page=pdf.getPages()[0];if(!page)throw Error('PDF privo di pagine.');}else{pdf=await P.PDFDocument.create();const img=mime==='image/png'?await pdf.embedPng(bytes):await pdf.embedJpg(bytes);page=pdf.addPage([img.width,img.height]);page.drawImage(img,{x:0,y:0,width:img.width,height:img.height});}const font=await pdf.embedFont(P.StandardFonts.HelveticaBold),{width,height}=page.getSize();let size=mime==='application/pdf'?12:Math.max(18,width*.025);size=Math.min(size,(width-40)/font.widthOfTextAtSize(text,1));const tw=font.widthOfTextAtSize(text,size),x=width-tw-20,y=Math.max(15,height-45);page.drawRectangle({x:x-6,y:y-5,width:tw+12,height:size+11,color:P.rgb(1,1,1),opacity:.85});page.drawText(text,{x,y,size,font,color:P.rgb(0,0,0)});return new Blob([await pdf.save()],{type:'application/pdf'});}
-async function protocolDDT(r,protocol){if(!/^\d{6,20}$/.test(protocol))throw Error('Protocollo numerico richiesto, da 6 a 20 cifre.');const work=async()=>{await checkSnapshot(r);if(r.status==='PROTOCOLLATO'||r.url)throw Error('Documento già protocollato.');if(!/^N\d{3}$/.test(r.cdc)||!r.company||!r.ddt||!r.date||!r.order)throw Error('Completa i dati del DDT nel foglio prima di protocollare.');if(r.protocol&&r.protocol!==protocol)throw Error('Nel registro è presente un protocollo diverso.');const all=await listDDT();if(all.rows.some(s=>s.row!==r.row&&s.protocol===protocol))throw Error('Protocollo già utilizzato per un altro DDT.');const f=await originalDDT(r);if(!['application/pdf','image/jpeg','image/png'].includes(f.mimeType))throw Error('Formato non supportato.');const name=r.name.replace(/\.[^/.]+$/,'')+'_PROT_'+protocol+'_'+r.cdc+'.pdf';let existing=await listFiles(DDTConfig.stamped,name),out;if(existing.length){if(existing.length!==1||existing[0].appProperties?.ddtOriginal!==f.id||existing[0].appProperties?.ddtProtocol!==protocol)throw Error('PDF con questo nome già esistente. Verifica Drive.');out=existing[0];}else{const blob=await stampBytes(await downloadDrive(f.id),f.mimeType,'Prot. n. '+protocol+' - CDC '+r.cdc);await checkSnapshot(r);out=await uploadDrive(blob,{name,parents:[DDTConfig.stamped],appProperties:{ddtOriginal:f.id,ddtProtocol:protocol}});}await checkSnapshot(r);const last=await listDDT();if(last.rows.some(s=>s.row!==r.row&&s.protocol===protocol))throw Error('Protocollo assegnato nel frattempo. PDF conservato, registro non modificato.');const url=out.webViewLink||'https://drive.google.com/file/d/'+out.id+'/view';await googleRequest(sheetURL+DDTConfig.sheetId+'/values/'+sheetRange('G'+r.row+':I'+r.row)+'?valueInputOption=RAW',jsonOptions('PUT',{values:[[protocol,'PROTOCOLLATO',url]]}));let warning='';try{if(!f.name.startsWith('✅ '))await googleRequest(driveURL+'/'+f.id,jsonOptions('PATCH',{name:'✅ '+f.name}));}catch(e){warning='PDF e registro salvati. L’originale non è stato contrassegnato.';}return{url,warning};};return navigator.locks?navigator.locks.request('ddt-write-'+DDTConfig.sheetId,{ifAvailable:true},l=>{if(!l)throw Error('Un’altra operazione è in corso in questo browser.');return work();}):work();}
+async function protocolSnapshot(r,protocol){
+ const ranges=[sheetRange('A'+r.row+':I'+r.row),sheetRange('G2:G')];
+ const result=await googleRequest(sheetURL+DDTConfig.sheetId+'/values:batchGet?valueRenderOption=FORMATTED_VALUE&'+ranges.map(range=>'ranges='+range).join('&'));
+ const current=toRecord(result.valueRanges?.[0]?.values?.[0]||[],r.row-2);
+ if(JSON.stringify(recordValues(current))!==JSON.stringify(recordValues(r)))throw Error('Il documento è cambiato. Aggiorna il registro prima di continuare.');
+ if((result.valueRanges?.[1]?.values||[]).some((value,i)=>i+2!==r.row&&String(value[0]||'')===protocol))throw Error('Protocollo già utilizzato per un altro DDT.');
+}
+async function protocolDDT(r,protocol,progress=()=>{}){
+ if(!/^\d{6,20}$/.test(protocol))throw Error('Protocollo numerico richiesto, da 6 a 20 cifre.');
+ const work=async()=>{
+ progress({fraction:0,stage:'Verifica documento e protocollo'});
+ await protocolSnapshot(r,protocol);
+ if(r.status.toUpperCase()==='PROTOCOLLATO'||r.url)throw Error('Documento già protocollato.');
+ if(!/^N\d{3}$/.test(r.cdc)||!r.company||!r.ddt||!r.date||!r.order)throw Error('Completa i dati del DDT nel foglio prima di protocollare.');
+ if(r.protocol&&r.protocol!==protocol)throw Error('Nel registro è presente un protocollo diverso.');
+ progress({fraction:.15,stage:'Ricerca originale su Drive'});
+ // The initial snapshot was just verified; the public original viewer keeps its own check.
+ let originals=await listFiles(DDTConfig.originals,r.name);
+ if(!originals.length)originals=await listFiles(DDTConfig.originals,'✅ '+r.name);
+ if(originals.length!==1)throw Error(originals.length?'Più originali con questo nome. Verifica Drive.':'Originale non trovato.');
+ const f=originals[0];if(!['application/pdf','image/jpeg','image/png'].includes(f.mimeType))throw Error('Formato non supportato.');
+ const name=r.name.replace(/\.[^/.]+$/,'')+'_PROT_'+protocol+'_'+r.cdc+'.pdf';
+ let existing=await listFiles(DDTConfig.stamped,name),out;
+ if(existing.length){
+  if(existing.length!==1||existing[0].appProperties?.ddtOriginal!==f.id||existing[0].appProperties?.ddtProtocol!==protocol)throw Error('PDF con questo nome già esistente. Verifica Drive.');
+  out=existing[0];progress({fraction:.7,stage:'PDF già presente: verifica finale'});
+ }else{
+  progress({fraction:.3,stage:'Scaricamento originale'});
+  const bytes=await downloadDrive(f.id);
+  progress({fraction:.45,stage:'Creazione PDF protocollato'});
+  const blob=await stampBytes(bytes,f.mimeType,'Prot. n. '+protocol+' - CDC '+r.cdc);
+  await checkSnapshot(r);
+  progress({fraction:.6,stage:'Salvataggio PDF su Drive'});
+  out=await uploadDrive(blob,{name,parents:[DDTConfig.stamped],appProperties:{ddtOriginal:f.id,ddtProtocol:protocol}});
+ }
+ progress({fraction:.8,stage:'Controllo finale del registro'});
+ await protocolSnapshot(r,protocol);
+ const url=out.webViewLink||'https://drive.google.com/file/d/'+out.id+'/view';
+ progress({fraction:.9,stage:'Registrazione del protocollo'});
+ await googleRequest(sheetURL+DDTConfig.sheetId+'/values/'+sheetRange('G'+r.row+':I'+r.row)+'?valueInputOption=RAW',jsonOptions('PUT',{values:[[protocol,'PROTOCOLLATO',url]]}));
+ let warning='';try{if(!f.name.startsWith('✅ '))await googleRequest(driveURL+'/'+f.id,jsonOptions('PATCH',{name:'✅ '+f.name}));}catch(e){warning='PDF e registro salvati. L’originale non è stato contrassegnato.';}
+ progress({fraction:1,stage:'Documento protocollato'});return{url,warning};
+ };
+ return navigator.locks?navigator.locks.request('ddt-write-'+DDTConfig.sheetId,{ifAvailable:true},l=>{if(!l)throw Error('Un’altra operazione è in corso in questo browser.');return work();}):work();
+}
 function parseDDT(text){
  const t=String(text||'').normalize('NFKC').replace(/[\u00a0\t]+/g,' ');
  const folded=t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
@@ -392,7 +436,19 @@ async function trashDuplicateDDT(entry){
 }
 
 async function saveDDTProtocolOnly(r,value){const p=String(value).trim();if(!/^\d{6,20}$/.test(p))throw Error('Inserisci il protocollo numerico da 6 a 20 cifre.');const work=async()=>{await checkSnapshot(r);if(r.status.toUpperCase()==='PROTOCOLLATO'||r.url)throw Error('Documento già protocollato.');const all=await listDDT();if(all.rows.some(x=>x.row!==r.row&&x.protocol===p))throw Error('Protocollo già assegnato a un altro DDT.');await googleRequest(sheetURL+DDTConfig.sheetId+'/values/'+sheetRange('G'+r.row)+'?valueInputOption=RAW',jsonOptions('PUT',{values:[[p]]}));};return navigator.locks?navigator.locks.request('ddt-write-'+DDTConfig.sheetId,{ifAvailable:true},l=>{if(!l)throw Error('Un’altra operazione è in corso.');return work();}):work();}
-async function protocolAllDDT(progress=()=>{},shouldStop=()=>false){const list=await listDDT(),pending=list.rows.filter(r=>r.name&&r.protocol&&r.status.toUpperCase()!=='PROTOCOLLATO');const report={done:0,errors:[],total:pending.length,stopped:false};for(let i=0;i<pending.length;i++){if(shouldStop()){report.stopped=true;break;}const r=pending[i];progress({current:i+1,total:pending.length,name:r.name});try{const out=await protocolDDT(r,r.protocol);report.done++;if(out.warning)report.errors.push({name:r.name,error:out.warning});}catch(e){report.errors.push({name:r.name,error:e.message});if(!hasSession()){report.stopped=true;break;}}}return report;}
+async function protocolAllDDT(progress=()=>{},shouldStop=()=>false){
+ const list=await listDDT(),pending=list.rows.filter(r=>r.name&&r.protocol&&r.status.toUpperCase()!=='PROTOCOLLATO');
+ const report={done:0,errors:[],total:pending.length,stopped:false,processed:0};
+ progress({current:0,total:pending.length,completed:0,fraction:0,name:'',stage:'Documenti pronti'});
+ for(let i=0;i<pending.length;i++){
+  if(shouldStop()){report.stopped=true;break;}const r=pending[i];
+  const step=p=>progress({...p,current:i+1,total:pending.length,completed:i,name:r.name});
+  try{const out=await protocolDDT(r,r.protocol,step);report.done++;if(out.warning)report.errors.push({name:r.name,error:out.warning});}
+  catch(e){report.errors.push({name:r.name,error:e.message});if(!hasSession()){report.stopped=true;break;}}
+  report.processed=i+1;progress({current:i+1,total:pending.length,completed:i+1,fraction:0,name:r.name,stage:'Documenti elaborati'});
+ }
+ return report;
+}
 
 
 
@@ -431,6 +487,15 @@ async function saveDDTDetails(r,changes){
  };return navigator.locks?navigator.locks.request('ddt-write-'+DDTConfig.sheetId,{ifAvailable:true},l=>{if(!l)throw Error('Un’altra operazione è in corso.');return work();}):work();
 }
 
+function createDDTDuplicateLookup(rows){
+ const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ');
+ const supplier=v=>norm(v).replace(/[^A-Z0-9]/g,'').replace(/(?:SRL|SPA)$/,'').replace(/^PAREDESITALIA$/,'PAREDES');
+ const filename=v=>norm(v).replace(/^✅\s*/,'');
+ const key=r=>JSON.stringify([supplier(r.company),norm(r.ddt).replace(/[\\/]/g,'-').replace(/\s/g,''),norm(r.date).replace(/[-.]/g,'/').split('/').map(p=>p.padStart(2,'0')).join('/')]);
+ const names=new Map(),documents=new Map(),positions=new Map();
+ rows.forEach((r,i)=>{positions.set(r,i);if(r.name){const name=filename(r.name);if(!names.has(name))names.set(name,[]);names.get(name).push(r);}const k=key(r);if(!documents.has(k))documents.set(k,[]);documents.get(k).push(r);});
+ return r=>[...new Set([...(r.name?names.get(filename(r.name))||[]:[]),...(r.company&&r.ddt&&r.date?documents.get(key(r))||[]:[])])].filter(other=>other.row!==r.row).sort((a,b)=>positions.get(a)-positions.get(b));
+}
 function duplicateDDTRows(record,rows){
  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ');
  const supplier=v=>norm(v).replace(/[^A-Z0-9]/g,'').replace(/(?:SRL|SPA)$/,'').replace(/^PAREDESITALIA$/,'PAREDES');

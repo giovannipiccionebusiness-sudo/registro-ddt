@@ -13,7 +13,9 @@ async function fetchOrders(){
  const metadata=await googleRequest(sheetURL+DDTConfig.sheetId+'?fields=sheets(properties)');
  const names=['Ordini','CollegamentiOrdini','OrdiniConfig','SediOrdini'];
  const tabs=names.map(name=>{const tab=metadata.sheets.find(x=>x.properties.title===name)?.properties;if(!tab)throw Error('Scheda '+name+' non disponibile nel registro.');if(tab.gridProperties.rowCount>20000)throw Error('Registro ordini troppo grande per questa versione.');return tab;});
- const rows=await Promise.all(tabs.map((tab,i)=>ordersRead(tab.title,'A1:'+(i===0?'R':i===1?'C':i===2?'B':'C')+tab.gridProperties.rowCount)));
+ const ranges=tabs.map((tab,i)=>orderRange(tab.title,'A1:'+(i===0?'R':i===1?'C':i===2?'B':'C')+tab.gridProperties.rowCount));
+ const response=await googleRequest(sheetURL+DDTConfig.sheetId+'/values:batchGet?valueRenderOption=FORMATTED_VALUE&'+ranges.map(range=>'ranges='+range).join('&'));
+ const rows=ranges.map((_,i)=>response.valueRanges?.[i]?.values||[]);
  if(!ORDERS_HEADERS.every((h,i)=>rows[0][0]?.[i]===h))throw Error('Intestazioni Ordini diverse da quelle previste.');
  const orders=rows[0].slice(1).map(orderRecord).filter(o=>o.id);
  if(new Set(orders.map(o=>o.id)).size!==orders.length)throw Error('ID ordine duplicati: verifica il foglio prima di modificare.');
