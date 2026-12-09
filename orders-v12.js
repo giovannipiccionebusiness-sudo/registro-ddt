@@ -468,7 +468,7 @@
  $('overviewOrders').onclick=()=>{ $('orderFilter').value='';nav('orders'); };
  document.addEventListener('click',e=>{const b=e.target.closest('[data-order-quick]');if(!b)return;$('orderFilter').value=b.dataset.orderQuick;nav('orders');});
  for(const [id,mode] of [['total','all'],['pending','pending'],['done','done'],['issues','issues']]){const card=$(id).closest('.stat');card.tabIndex=0;card.setAttribute('role','button');card.setAttribute('aria-label','Mostra '+card.querySelector('small').textContent);card.onclick=()=>nav(mode);card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();nav(mode);}};}
- document.querySelectorAll('[data-nav]').forEach(button=>{button.onclick=()=>DDTProgress.transition(button.textContent.trim(),()=>nav(button.dataset.nav)).catch(error=>toast(error.message));});
+ document.querySelectorAll('[data-nav]').forEach(button=>{button.onclick=()=>{Promise.resolve(nav(button.dataset.nav)).catch(error=>toast(error.message));};});
  renderOverview();renderRequestSelection();renderMailBook();
  if(hasSession())load();
 })();

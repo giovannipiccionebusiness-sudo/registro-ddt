@@ -149,22 +149,22 @@ $('stopBatch').onclick=()=>{folderBatchStop=true;$('batchTitle').textContent='In
 async function runFolderBatch(type){
  if(folderBatchBusy)return;if(!hasSession())return toast('Accedi con Google prima di iniziare.');
  folderBatchStop=false;showDuplicateDDTs([]);toggleBatchBusy(true);$('batchPanel').classList.remove('hidden');
- const label=type==='scan'?'Lettura cartella DDT':'Protocollazione DDT',id=DDTProgress.begin(label);
+ const label=type==='scan'?'Lettura cartella DDT':'Protocollazione DDT',id=type==='scan'?null:DDTProgress.begin(label);
  $('batchTitle').textContent=label+' in corso…';$('batchText').textContent='Preparazione…';
  const progress=p=>{
   $('batchTitle').textContent=label+' · '+p.current+' / '+p.total;$('batchText').textContent=[p.name,p.stage].filter(Boolean).join(' · ');
   const completed=p.completed??Math.max(0,p.current-1),fraction=p.fraction||0;
-  DDTProgress.update(id,p.total?Math.min(95,95*(completed+fraction)/p.total):null,[p.total?p.current+' / '+p.total:'',p.stage||p.name].filter(Boolean).join(' · '));
+  if(id!==null)DDTProgress.update(id,p.total?Math.min(95,95*(completed+fraction)/p.total):null,[p.total?p.current+' / '+p.total:'',p.stage||p.name].filter(Boolean).join(' · '));
  };
  try{
   const out=type==='scan'?await scanDDTFolder(progress,()=>folderBatchStop):await protocolAllDDT(progress,()=>folderBatchStop);
   $('batchTitle').textContent=out.stopped?'Operazione interrotta':'Operazione completata';
   const main=type==='scan'?out.registered+' DDT aggiunti al registro · '+out.skipped+' file già registrati, protocollati o non supportati.':out.done+' PDF protocollati su '+out.total+' documenti con protocollo.';
   $('batchText').textContent=main+(out.errors.length?'\n\nDa verificare:\n'+out.errors.map(e=>e.name+': '+e.error).join('\n'):'');
-  DDTProgress.update(id,null,'Aggiornamento elenchi…');
+  if(id!==null)DDTProgress.update(id,null,'Aggiornamento elenchi…');
   if(type==='scan')nav('pending');await refresh();showDuplicateDDTs(out.duplicates||[]);
-  DDTProgress.finish(id,(out.stopped?'Interrotta · ':out.errors.length?'Terminata con segnalazioni · ':'Completata · ')+main,out.stopped);
- }catch(e){$('batchTitle').textContent='Operazione non completata';$('batchText').textContent=e.message+'\nControlla il registro e la cartella prima di riprovare.';DDTProgress.finish(id,e.message,true);}
+  if(id!==null)DDTProgress.finish(id,(out.stopped?'Interrotta · ':out.errors.length?'Terminata con segnalazioni · ':'Completata · ')+main,out.stopped);
+ }catch(e){$('batchTitle').textContent='Operazione non completata';$('batchText').textContent=e.message+'\nControlla il registro e la cartella prima di riprovare.';if(id!==null)DDTProgress.finish(id,e.message,true);}
  finally{toggleBatchBusy(false);}
 }
 $('scanFolder').onclick=()=>runFolderBatch('scan');$('protocolAll').onclick=()=>runFolderBatch('protocol');
