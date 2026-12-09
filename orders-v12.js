@@ -5,7 +5,9 @@
  const requestSelection=new Set();let visibleOrders=[],requestDrafts=[],mailBookDirty=false;
  let mailOverrides={};
  const emailFor=contact=>Object.prototype.hasOwnProperty.call(mailOverrides,contact.key)?String(mailOverrides[contact.key]):contact.emails;
- const eligibleForRequest=o=>Boolean(o.number&&o.company)&&o.manual!=='ANNULLATO'&&!related(o).length;
+ const orderDataReady=()=>OrdersState.loaded&&!OrdersState.error&&!OrdersState.loading&&!OrdersState.refreshing&&DDTLoadState.loaded&&!DDTLoadState.loading&&!DDTLoadState.error;
+ const orderLoadingMessage=()=>OrdersState.error||DDTLoadState.error||(!hasSession()?'Accedi con Google e aggiorna per visualizzare gli ordini.':'Caricamento ordini e DDT…');
+ const eligibleForRequest=o=>orderDataReady()&&Boolean(o.number&&o.company)&&o.manual!=='ANNULLATO'&&!related(o).length;
 
  const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Rome'}).format(new Date());
  let relationCache=null;
@@ -31,6 +33,7 @@
   const status=$('historyStatus'),list=$('historyList');
   historyPDFs=[];$('downloadSiteDDTs').disabled=true;
   list.replaceChildren();
+  if(!orderDataReady()){status.textContent=orderLoadingMessage();return;}
   const orders=OrdersState.orders;
   historyFilter('historySite',orders.map(o=>o.site),'Scegli una sede');
   const site=$('historySite').value;
@@ -141,7 +144,7 @@
   if(monthSummary.hidden)return;
   const body=$('summaryGroups'),detail=$('summaryDetails'),list=$('summaryDetailList'),status=$('summaryStatus');
   body.replaceChildren();list.replaceChildren();detail.hidden=true;
-  if(!OrdersState.loaded||OrdersState.error){status.textContent=OrdersState.error||'Accedi con Google e aggiorna gli ordini.';return;}
+  if(!orderDataReady()){status.textContent=orderLoadingMessage();return;}
   const month=$('summaryMonth').value;
   if(!/^\d{4}-\d{2}$/.test(month)){status.textContent='Seleziona un mese.';return;}
   const groups=monthlyGroups(month,OrdersState.orders,data,OrdersState.links,today());
@@ -195,14 +198,23 @@
 
  function highlight(){document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav==='orders'));}
  function renderOverview(){
- const all=OrdersState.orders,ready=OrdersState.loaded&&!OrdersState.error;
+ const all=OrdersState.orders,ready=orderDataReady();
+ $('orderOverview').setAttribute('aria-busy',String(!ready&&hasSession()));
  const metrics=[['Ordini totali',all.length,''],['Senza DDT',all.filter(o=>!related(o).length&&o.manual!=='ANNULLATO').length,'unlinked'],['DDT da richiedere',all.filter(needsRequest).length,'request'],['Consegnati',all.filter(o=>state(o)==='Consegnato').length,'Consegnato']];
- $('overviewMetrics').innerHTML=metrics.map(([label,n,mode])=>'<button class="overview-metric" data-order-quick="'+E(mode)+'"><span>'+label+'</span><strong>'+(ready?n:'—')+'</strong><small>Apri ordini →</small></button>').join('');
- $('overviewHint').textContent=OrdersState.error||(!ready?'Accedi con Google e aggiorna per visualizzare gli ordini.':'Un DDT collegato documenta la consegna. Senza DDT, verifica la merce o richiedi il documento.');
+ $('overviewMetrics').innerHTML=metrics.map(([label,n,mode])=>'<button class="overview-metric" '+(!ready?'disabled ':'')+'data-order-quick="'+E(mode)+'"><span>'+label+'</span><strong>'+(ready?n:'—')+'</strong><small>Apri ordini →</small></button>').join('');
+ $('overviewHint').textContent=(!ready?orderLoadingMessage():'Un DDT collegato documenta la consegna. Senza DDT, verifica la merce o richiedi il documento.');
  }
  function renderOrders(){
  relationCache=null;
  renderOverview();renderSiteHistory();renderMonthlySummary();
+ const ready=orderDataReady();$('ordersPanel').setAttribute('aria-busy',String(!ready&&hasSession()));
+ if(!ready){
+  $('ordersConnection').textContent=orderLoadingMessage();
+  $('ordersStats').innerHTML=['Ordini','Senza DDT','DDT da richiedere','Consegnati'].map(label=>'<div class="stat"><small>'+label+'</small><strong>—</strong></div>').join('');
+  $('orderList').replaceChildren();visibleOrders=[];$('ordersEmpty').hidden=false;$('ordersEmpty').textContent=orderLoadingMessage();
+  $('prepareDDTRequests').disabled=true;$('selectMissingDDT').disabled=true;
+  if(visible)highlight();return;
+ }
  document.querySelectorAll('.order-quick-filters [data-order-quick]').forEach(b=>{const active=b.dataset.orderQuick===$('orderFilter').value;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
  const q=$('orderSearch').value.toLocaleLowerCase('it'),mode=$('orderFilter').value,supplier=$('orderSupplier').value,cdc=$('orderCDC').value;
  $('ordersConnection').textContent=OrdersState.error||(!OrdersState.loaded?'Accedi con Google per leggere gli ordini.':'Importazione email: '+(OrdersState.config['Stato importazione']||'NON ATTIVA')+' · Ultimo controllo: '+(OrdersState.config['Ultimo controllo']||'non ancora eseguito'));
@@ -302,8 +314,19 @@
  }
  });
  function syncFilters(){for(const[id,key,label]of [['orderSupplier','company','Tutti i fornitori'],['orderCDC','cdc','Tutti i CDC']]){const value=$(id).value;$(id).innerHTML=options(OrdersState.orders.map(o=>o[key]),label);$(id).value=value;}}
- async function load(){if(!hasSession()){OrdersState.loaded=false;OrdersState.orders=[];OrdersState.links=[];OrdersState.error='Accedi con Google per leggere gli ordini.';renderOrders();return;}
- try{await fetchOrders();syncFilters();}catch(error){OrdersState.error=error.message;}renderOrders();if(selected&&!$('overlay').classList.contains('hidden'))renderDDTOrderInfo(selected);}
+ let ordersLoadPending=null;
+ function load(){
+  if(ordersLoadPending)return ordersLoadPending;
+  ordersLoadPending=loadOrdersView().finally(()=>{ordersLoadPending=null;});return ordersLoadPending;
+ }
+ async function loadOrdersView(){
+  if(!hasSession()){OrdersState.loaded=false;OrdersState.orders=[];OrdersState.links=[];OrdersState.error='Accedi con Google per leggere gli ordini.';renderOrders();return false;}
+  OrdersState.loading=true;OrdersState.error='';renderOrders();
+  try{await fetchOrders();syncFilters();return true;}
+  catch(error){OrdersState.error=error.message;return false;}
+  finally{OrdersState.loading=false;renderOrders();if(selected&&!$('overlay').classList.contains('hidden'))renderDDTOrderInfo(selected);}
+ }
+
  window.orderFormDirty=()=>dialog.open&&selectedOrder&&[...dialog.querySelectorAll('[data-order-field]')].some(el=>String(el.value).trim()!==String(selectedOrder[el.dataset.orderField]||''));
  window.addEventListener('beforeunload',event=>{if(OrdersState.busy){event.preventDefault();event.returnValue='';}});
  const baseNav=nav;nav=function(mode){let loading=null;visible=mode==='orders';baseNav(visible?'help':mode);section.hidden=!visible;
@@ -321,7 +344,13 @@
  return loading;
  };
  const baseApply=apply;apply=function(rows){baseApply(rows);renderOrders();if(visible)highlight();};
- const baseRefresh=refresh;refresh=async()=>{await Promise.all([baseRefresh(),load()]);};$('refresh').onclick=refresh;
+ const baseRefresh=refresh;let refreshPending=null;
+ refresh=function(){
+  if(refreshPending)return refreshPending;
+  OrdersState.refreshing=true;renderOrders();
+  refreshPending=Promise.all([baseRefresh(),load()]).finally(()=>{OrdersState.refreshing=false;refreshPending=null;renderOrders();});return refreshPending;
+ };$('refresh').onclick=refresh;
+ window.addEventListener('ddt-load-state',renderOrders);
  const baseEditor=renderDetailEditor;
  renderDetailEditor=function(r){baseEditor(r);renderDDTOrderInfo(r);};
  function renderDDTOrderInfo(r){
