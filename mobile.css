@@ -8,3 +8,5 @@ html{scroll-padding-top:16px}body{min-height:100dvh}.tabs{overflow:auto;white-sp
 @media(min-width:721px) and (max-width:1024px){.image-docked .drawer{width:56vw}.image-docked .image-modal .image-viewer{width:44vw;max-width:44vw}.image-docked .details{grid-template-columns:1fr}}
 
 .mobile-original{display:none}@media(max-width:720px){.mobile-original{display:inline-flex;font-size:12px;flex-shrink:0}.drawer-top>div{flex:1;min-width:0}}
+
+.brand .mark.brand-mark{padding:0;background:transparent;flex-shrink:0}.brand-logo{display:block;width:52px;height:52px;object-fit:contain;border-radius:10px}
