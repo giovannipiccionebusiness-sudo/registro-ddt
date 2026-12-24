@@ -105,7 +105,7 @@ function parseDDT(text){
  const suppliers=[
   ['CLINTEX',/\bCLINTEX\b/],['MONDOFFICE',/\bMOND(?:O\s+)?OFFICE\b/],
   ['ECOSI',/\bE['’]?\s*COSI\b/],['ALL SERVICE SRL',/\bALL\s+SERVICE\b/],
-  ['TOP STORE',/\bTOP\s+STORE\b/],['LA CASALINDA',/\bLA\s+CASALINDA\b/],
+  ['TOP STORE',/\bTOP\s+STORE\b/],['LA CASALINDA',/\bLA\s+CASA\s*LINDA(?:R)?\b|\bLACASALINDA\s*\.\s*(?:COM|IT)\b|\b00667690044\b/],
   ['PAREDES',/\bPAREDES\b/],['PANZERI',/\bPANZERI\b/],
   ['ERREBIAN',/\bERREBIAN\b|\bERREBIAN\s*\.\s*IT\b/],
   ['MAGRIS',/\bMAGRIS\b|\bMAGRISGROUP\s*\.\s*COM\b/]
@@ -181,6 +181,20 @@ function parseDDT(text){
    break;
  }
  const datePattern='(\\d{1,2}\\s*[./-]\\s*\\d{1,2}\\s*[./-]\\s*(?:\\d{4}|\\d{2}))(?!\\d)';
+ // La Casalinda prints number/date labels together, then their values.
+ const casalindaPairs=new Map();
+ if(company==='LA CASALINDA'){
+  const block=folded.split(/\b(?:RIF\.?\s*ORDINE\s*CLIENTE|ARTICOLO|DESCRIZIONE\s+BENI)\b/)[0];
+  const labels=/\bN\.?\s*DOCUMENTO\s+DATA\s+DOCUMENTO\b/g;
+  for(const label of block.matchAll(labels)){
+   const values=block.slice(label.index+label[0].length);
+   const match=values.match(new RegExp('^\\s*[:|;-]?\\s*(\\d{3,10})\\s*[|;]?\\s*'+datePattern));
+   if(match&&validDate(match[2]))casalindaPairs.set(match[1]+'|'+validDate(match[2]),{number:match[1],date:validDate(match[2])});
+  }
+  if(casalindaPairs.size===1)ddt=[...casalindaPairs.values()][0].number;
+  else if(casalindaPairs.size>1)ddt='';
+ }
+ const casalindaDate=casalindaPairs.size===1?[...casalindaPairs.values()][0].date:'';
  const labelledDate=pick(new RegExp('DATA\\s+(?:DEL\\s+)?DOCUMENTO(?:\\s+DI\\s+TRASPORTO)?[^0-9]{0,70}'+datePattern));
  const ecosiDate=company==='ECOSI'?pick(new RegExp('DATA\\s+DOCUMENTO\\s+NUMERO\\s+DOCUMENTO[^\\n]*\\n[^\\n]{0,120}?\\b'+datePattern+'\\s+\\d{3,10}\\s*/\\s*[A-Z]\\b')):'';
  const documentDate=company==='ALL SERVICE SRL'
@@ -211,8 +225,8 @@ function parseDDT(text){
  const supplierDate=company==='ERREBIAN'?errebianPair?.date||'':company==='PAREDES'
   ?paredesPair?.date||pick(new RegExp('\\bBOLLA\\s*[:#.-]?\\s*[A-Z]{1,3}\\s*/\\s*\\d{1,3}\\s*/\\s*\\d{3,10}\\s+DEL\\s*'+datePattern))
   :company==='PANZERI'?pick(new RegExp('DOCUMENTO\\s+DI\\s+TRASPORTO[\\s\\S]{0,160}?\\b(?:NUMERO\\s*)?(?:DEL\\s*)?[A-Z]{0,3}\\s*\\d{3,10}\\s+(?:DEL\\s*)?'+datePattern)):'';
- const sourceDate=['PAREDES','ERREBIAN'].includes(company)?supplierDate:(supplierDate||ecosiRowDate||ecosiDate||ecosiColumnDate||labelledDate||documentDate);
- const date=sourceDate?validDate(sourceDate):(!['ECOSI','PAREDES','ERREBIAN'].includes(company)&&dates.length===1?dates[0]:'');
+ const sourceDate=['PAREDES','ERREBIAN'].includes(company)?supplierDate:company==='LA CASALINDA'&&casalindaPairs.size>1?'':(casalindaDate||supplierDate||ecosiRowDate||ecosiDate||ecosiColumnDate||labelledDate||documentDate);
+ const date=sourceDate?validDate(sourceDate):(!['ECOSI','PAREDES','ERREBIAN','LA CASALINDA'].includes(company)&&dates.length===1?dates[0]:'');
  const labels=/\b(?:RIF\.?\s*(?:V\.?S\.?\s*)?ORDINE(?:\s+CLIENTE)?|V\.?S\.?\s*RIFERIMENTO|(?:NUM\.?\s+)?ORDINE\s+DUSSMANN|NUM\.?\s+ORDINE|ORD\.\s*(?=A\b|A\d))/g;
  const orderNumbers=new Set();
  for(const label of folded.matchAll(labels)){
