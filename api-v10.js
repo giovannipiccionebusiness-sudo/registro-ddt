@@ -277,7 +277,7 @@ function parseDDT(text){
  function siteCodes(value){
   const codes=[];
   if(/\bMARTA\s+TARANTO\b/.test(value)||(/\bV(?:IA|\.)\s+(?:CAMILLO(?:\s+BENSO)?\s+)?CAVOUR\s*[,.-]?\s*(?:N[.°]?\s*)?10\b/.test(value)&&/\bTARANTO\b/.test(value)))codes.push('N110');
-  if(dePietro.test(value)||/\b(?:V(?:IA)?\.?\s+(?:BRENTA|BIRAGO|LANZ[IE]LLOTTI|MARCHE|LAG(?:O|HI) DI BOLSENA)|(?:PIAZZA|P\.?ZZA|PZ)\s+DUOMO)\b/.test(value))codes.push('N153');
+  if(dePietro.test(value)||/\bV(?:IA(?:LE)?|\.?LE)?\.?\s+(?:(?:GIUSEPPE|G\.?)\s+)?CANNATA\b/.test(value)||/\b(?:V(?:IA)?\.?\s+(?:BRENTA|BIRAGO|LANZ[IE]LLOTTI|MARCHE|LAG(?:O|HI) DI BOLSENA)|(?:PIAZZA|P\.?ZZA|PZ)\s+DUOMO)\b/.test(value))codes.push('N153');
   if(/\bBARONCINO\b/.test(value))codes.push('N148');
   const university=/\b(?:ECOTEKNE|STUDIUM\s*2000|VALESIO)\b/.test(value)||
    (/\bUNIVERSITA['’]?\s+(?:DEL\s+)?SALENTO\b/.test(value)&&/\bMONTERONI\b/.test(value));
