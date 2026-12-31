@@ -53,12 +53,22 @@ async function saveUploadedDDT(file){
  return navigator.locks?navigator.locks.request('ddt-write-'+DDTConfig.sheetId,{ifAvailable:true},lock=>{if(!lock)throw Error('Un’altra operazione è in corso.');return work();}):work();
 }
 async function stampBytes(bytes,mime,text){if(!window.PDFLib)throw Error('Libreria PDF non caricata. Riprova dopo aver aggiornato la pagina.');const P=PDFLib;let pdf,page;if(mime==='application/pdf'){pdf=await P.PDFDocument.load(bytes);page=pdf.getPages()[0];if(!page)throw Error('PDF privo di pagine.');}else{pdf=await P.PDFDocument.create();const img=mime==='image/png'?await pdf.embedPng(bytes):await pdf.embedJpg(bytes);page=pdf.addPage([img.width,img.height]);page.drawImage(img,{x:0,y:0,width:img.width,height:img.height});}const font=await pdf.embedFont(P.StandardFonts.HelveticaBold),{width,height}=page.getSize();let size=mime==='application/pdf'?12:Math.max(18,width*.025);size=Math.min(size,(width-40)/font.widthOfTextAtSize(text,1));const tw=font.widthOfTextAtSize(text,size),x=width-tw-20,y=Math.max(15,height-45);page.drawRectangle({x:x-6,y:y-5,width:tw+12,height:size+11,color:P.rgb(1,1,1),opacity:.85});page.drawText(text,{x,y,size,font,color:P.rgb(0,0,0)});return new Blob([await pdf.save()],{type:'application/pdf'});}
+// Different deliveries of one complete order may share a protocol.
+function sameProtocolOrder(a,b){
+ const norm=value=>String(value||'').trim().toUpperCase().replace(/\s+/g,' ');
+ const order=value=>norm(value).replace(/\s+/g,'').replace(/^A(?=\d{10}$)/,'');
+ const key=order(a.order);
+ return /^\d{10}$/.test(key)&&key===order(b.order)&&!!norm(a.company)&&norm(a.company)===norm(b.company)&&/^N\d{3}$/.test(norm(a.cdc))&&norm(a.cdc)===norm(b.cdc);
+}
+function assertProtocolOrder(record,protocol,rows){
+ if(rows.some(other=>other.row!==record.row&&String(other.protocol||'').trim()===protocol&&!sameProtocolOrder(record,other)))throw Error('Protocollo già utilizzato per un altro ordine, fornitore o CDC. Puoi riutilizzarlo soltanto per spedizioni dello stesso ordine.');
+}
 async function protocolSnapshot(r,protocol){
- const ranges=[sheetRange('A'+r.row+':I'+r.row),sheetRange('G2:G')];
+ const ranges=[sheetRange('A'+r.row+':I'+r.row),sheetRange('A2:I')];
  const result=await googleRequest(sheetURL+DDTConfig.sheetId+'/values:batchGet?valueRenderOption=FORMATTED_VALUE&'+ranges.map(range=>'ranges='+range).join('&'));
  const current=toRecord(result.valueRanges?.[0]?.values?.[0]||[],r.row-2);
  if(JSON.stringify(recordValues(current))!==JSON.stringify(recordValues(r)))throw Error('Il documento è cambiato. Aggiorna il registro prima di continuare.');
- if((result.valueRanges?.[1]?.values||[]).some((value,i)=>i+2!==r.row&&String(value[0]||'')===protocol))throw Error('Protocollo già utilizzato per un altro DDT.');
+ assertProtocolOrder(r,protocol,(result.valueRanges?.[1]?.values||[]).map(toRecord));
 }
 async function protocolDDT(r,protocol,progress=()=>{}){
  if(!/^\d{6,20}$/.test(protocol))throw Error('Protocollo numerico richiesto, da 6 a 20 cifre.');
@@ -449,7 +459,7 @@ async function trashDuplicateDDT(entry){
  }):work();
 }
 
-async function saveDDTProtocolOnly(r,value){const p=String(value).trim();if(!/^\d{6,20}$/.test(p))throw Error('Inserisci il protocollo numerico da 6 a 20 cifre.');const work=async()=>{await checkSnapshot(r);if(r.status.toUpperCase()==='PROTOCOLLATO'||r.url)throw Error('Documento già protocollato.');const all=await listDDT();if(all.rows.some(x=>x.row!==r.row&&x.protocol===p))throw Error('Protocollo già assegnato a un altro DDT.');await googleRequest(sheetURL+DDTConfig.sheetId+'/values/'+sheetRange('G'+r.row)+'?valueInputOption=RAW',jsonOptions('PUT',{values:[[p]]}));};return navigator.locks?navigator.locks.request('ddt-write-'+DDTConfig.sheetId,{ifAvailable:true},l=>{if(!l)throw Error('Un’altra operazione è in corso.');return work();}):work();}
+async function saveDDTProtocolOnly(r,value){const p=String(value).trim();if(!/^\d{6,20}$/.test(p))throw Error('Inserisci il protocollo numerico da 6 a 20 cifre.');const work=async()=>{await checkSnapshot(r);if(r.status.toUpperCase()==='PROTOCOLLATO'||r.url)throw Error('Documento già protocollato.');const all=await listDDT();assertProtocolOrder(r,p,all.rows);await googleRequest(sheetURL+DDTConfig.sheetId+'/values/'+sheetRange('G'+r.row)+'?valueInputOption=RAW',jsonOptions('PUT',{values:[[p]]}));};return navigator.locks?navigator.locks.request('ddt-write-'+DDTConfig.sheetId,{ifAvailable:true},l=>{if(!l)throw Error('Un’altra operazione è in corso.');return work();}):work();}
 async function protocolAllDDT(progress=()=>{},shouldStop=()=>false){
  const list=await listDDT(),pending=list.rows.filter(r=>r.name&&r.protocol&&r.status.toUpperCase()!=='PROTOCOLLATO');
  const report={done:0,errors:[],total:pending.length,stopped:false,processed:0};
